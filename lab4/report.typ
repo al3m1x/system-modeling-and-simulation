@@ -7,11 +7,13 @@
 #show heading: set block(above: 1.4em, below: 0.9em)
 #show table: set text(size: 9pt)
 
-#let tab(header, rows, align: right) = table(
+#let u(body) = text(fill: luma(150), body)
+
+#let tab(header, rows) = table(
   columns: header.len(),
-  align: align,
+  align: right,
   stroke: none,
-  inset: (x: 0.6em, y: 0.42em),
+  inset: (x: 0.6em, y: 0.38em),
   table.hline(stroke: 0.5pt),
   table.header(..header),
   table.hline(stroke: 0.3pt),
@@ -19,16 +21,11 @@
   table.hline(stroke: 0.5pt),
 )
 
-// wpis tabeli strojenia: zwykły (ok), wybrany (pogrubiony) lub niewiarygodny (szary, z gwiazdką)
-#let ok(v) = [#v]
-#let sel(v) = [*#v*]
-#let bad(v) = text(fill: luma(140))[#v\*]
-
 #align(center)[
   #text(size: 11pt)[Modelowanie i symulacja systemów]
 
   #v(0.2em)
-  #text(size: 14pt, weight: "bold")[Laboratorium 4: Interpolacja z użyciem radialnych funkcji bazowych (RBF)]
+  #text(size: 14pt, weight: "bold")[Laboratorium 4: Interpolacja RBF]
 
   #v(0.6em)
   #text(size: 11pt)[
@@ -40,155 +37,136 @@
 
 = Zadanie
 
-Implementujemy dwuwymiarową interpolację z użyciem gaussowskich radialnych funkcji bazowych dla funkcji z zestawu 4:
+Interpolujemy funkcję z zestawu 4
 
-$ f(x, y) = sin((5 pi)/6 x) sin((6 pi)/7 y) exp[-5/36 (x - 0.72)^2], quad (x, y) in D = [0, 2.4] times [0, 3.5]. $
+$ f(x, y) = sin((5 pi)/6 x) sin((6 pi)/7 y) exp[-5/36 (x - 0.72)^2], quad (x, y) in [0, 2.4] times [0, 3.5] $
 
-Zestaw podaje własną dziedzinę, dlatego zamiast kwadratu $[0, 1]^2$ z instrukcji siatka $N times N$ ma węzły $x_i = i dot 2.4 \/ (N - 1)$, $y_j = j dot 3.5 \/ (N - 1)$, $i, j = 0, ..., N - 1$. Wszystkie $K = N^2$ węzły są centrami RBF, a dane to $F_i = f(bold(x)_i)$. Zadanie obejmuje dobór parametru kształtu $beta$ dla $N = 5, 9, 13, 17, 25$, ocenę błędu na niezależnym zbiorze testowym, wykres interpolantu oraz pomiar czasu obliczeń i wyznaczenie praktycznego limitu rozmiaru siatki.
+na regularnej siatce $N times N$ (węzły $x_i = i dot 2.4 \/ (N-1)$, $y_j = j dot 3.5 \/ (N-1)$), używając wszystkich $K = N^2$ węzłów jako centrów gaussowskich funkcji bazowych. Należy dobrać parametr kształtu $beta$, ocenić błąd, narysować interpolant oraz zmierzyć czas obliczeń i wyznaczyć praktyczny limit $N$.
 
 = Metoda rozwiązania
 
-Interpolant jest sumą $K$ funkcji Gaussa umieszczonych w centrach:
+Interpolant ma postać $s_beta (bold(x)) = sum_(i=1)^K a_i phi_beta (norm(bold(x) - bold(x)_i))$, gdzie $phi_beta (r) = exp[-(beta r)^2]$. Z warunku $s_beta (bold(x)_j) = F_j = f(bold(x)_j)$ dostajemy układ $Phi bold(a) = bold(F)$, $Phi_(i j) = phi_beta (norm(bold(x)_i - bold(x)_j))$, który rozwiązujemy funkcją `np.linalg.solve` (Python, NumPy). Błędy liczymy w $Q = 200$ punktach jako $E_"RMS" = sqrt(1/Q sum_j e_j^2)$ i $E_max = max_j |e_j|$, gdzie $e_j = s_beta (bold(q)_j) - f(bold(q)_j)$.
 
-$ s_beta (bold(x)) = sum_(i=1)^K a_i phi_beta (norm(bold(x) - bold(x)_i)_2), quad phi_beta (r) = exp[-(beta r)^2], quad beta > 0. $
+Punkty losujemy z `default_rng(656456)` (seed $= 656456$) dwoma kolejnymi wywołaniami `rng.random((200, 2))`: pierwszy zbiór służy do doboru $beta$, drugi tylko do testu. Dla każdego $N$ sprawdzaliśmy $beta h in {0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.7, 1, 2, 4}$, gdzie $h = 3.5 \/ (N - 1)$ (większy z kroków siatki). Solver nie ostrzega o złym uwarunkowaniu, więc dopasowanie uznajemy za wiarygodne, gdy błąd w centrach $max_i |s_beta (bold(x)_i) - F_i| < 10^(-6)$. Spośród wiarygodnych wybieramy najmniejszy błąd RMS na zbiorze strojącym.
 
-Żądając, by interpolant przechodził przez dane ($s_beta (bold(x)_j) = F_j$ dla $j = 1, ..., K$), otrzymujemy układ $K$ równań liniowych
-
-$ Phi bold(a) = bold(F), quad Phi_(i j) = phi_beta (norm(bold(x)_i - bold(x)_j)_2). $
-
-Macierz $Phi$ jest symetryczna i ma jedynki na przekątnej ($phi_beta (0) = 1$). Program napisano w Pythonie (NumPy + Matplotlib). Funkcja `fit` składa macierz $Phi$ (funkcja `basis_matrix`, kwadraty odległości liczone działaniami w miejscu) i rozwiązuje układ bezpośrednio funkcją `np.linalg.solve` (rozkład LU). Funkcja `evaluate` liczy $s_beta$ w dowolnych punktach jako iloczyn macierzy $Q times K$ wartości $phi_beta$ przez wektor wag. Funkcja `errors` przyjmuje model, funkcję $f$ i punkty $bold(q)_j$ i zwraca
-
-$ e_j = s_beta (bold(q)_j) - f(bold(q)_j), quad E_"RMS" = sqrt(1/Q sum_(j=1)^Q e_j^2), quad E_max = max_(1 <= j <= Q) |e_j|. $
-
-*Punkty strojące i testowe.* Generator inicjujemy raz (`numpy.random.default_rng(42)`, seed $= 42$) i wykonujemy dwa kolejne losowania `rng.random((200, 2))`, przeskalowane do $D$. Pierwszy zbiór ($Q = 200$) służy do doboru $beta$, drugi (również 200 punktów) - wyłącznie do końcowej oceny wybranego dopasowania. Oba zbiory są stałe w całym eksperymencie.
-
-*Dobór $beta$.* Kandydatów podajemy jako iloczyn $beta h$, gdzie $h$ to krok siatki. Ponieważ kroki w kierunkach $x$ i $y$ są różne, przyjęto większy z nich: $h = max(h_x, h_y) = 3.5 \/ (N - 1)$. Dla każdego $N$ sprawdzano tych samych kandydatów $beta h in {0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.7, 1, 2, 4}$ - zestaw startowy z instrukcji zagęszczono w przedziale $[0.1, 0.5]$, bo tam wypadały najlepsze dopasowania. `np.linalg.solve` nie ostrzega o złym uwarunkowaniu macierzy, dlatego dla każdego dopasowania rejestrujemy wyjątek solvera (`LinAlgError`) oraz sprawdzamy, czy wyniki są skończone i czy interpolant odtwarza dane w centrach: dopasowanie uznajemy za wiarygodne, gdy $max_i |s_beta (bold(x)_i) - F_i| < 10^(-6)$. Spośród wiarygodnych dopasowań wybieramy to o najmniejszym błędzie $E_"RMS"$ na zbiorze strojącym.
-
-*Pomiar czasu.* Czas $t_"fit"$ obejmuje złożenie macierzy $Phi$ i rozwiązanie układu (siatka i wartości $F_i$ są przygotowane przed uruchomieniem stopera), a czas $t_"err"$ - wywołanie procedury błędu dla 200 punktów testowych (obliczenie $s_beta$ i $f$ oraz obu miar błędu). Dobór parametru, rysowanie i zapis do pliku są poza pomiarem. Przed pomiarami procedury rozgrzano na siatce $10 times 10$. Czas mierzono funkcją `time.perf_counter()`, a raportowana jest mediana z 3 powtórzeń. Dla $N <= 25$ użyto $beta$ z doboru, a dla większych siatek ostatniego wybranego ilorazu $beta h = 0.15$, czyli $beta = 0.15 (N - 1) \/ 3.5$. Błąd w centrach i test RMS dla tabeli czasów liczono poza stoperem.
-
-Obliczenia wykonano na komputerze z procesorem AMD Ryzen 5 PRO 8540U i 16 GB RAM (Python 3.13.12, NumPy 2.3.4).
+Czas $t_"fit"$ obejmuje złożenie $Phi$ i rozwiązanie układu, a $t_"err"$ - procedurę błędu na 200 punktach testowych. Mierzyliśmy `time.perf_counter()` po rozgrzewce na siatce $10 times 10$, podając medianę z 3 powtórzeń. Dla $N > 25$ użyto ostatniego wybranego $beta h = 0.15$. Planowane były siatki do $N = 200$, ale pomiar dla $N = 180$ przerwaliśmy ręcznie (patrz niżej). Sprzęt: AMD Ryzen 5 PRO 8540U, 16 GB RAM, Windows, Python 3.13.12, NumPy 2.3.4.
 
 = Wyniki
 
-== Dobór parametru kształtu
+== Dobór $beta$ - wszystkie kandydaty
+
+#figure(
+  align(center, text(size: 8pt, table(
+    columns: 11,
+    align: right,
+    stroke: none,
+    inset: (x: 0.4em, y: 0.36em),
+    table.hline(stroke: 0.5pt),
+    table.header(
+      [], table.cell(colspan: 2, align: center)[$N = 5$], table.cell(colspan: 2, align: center)[$N = 9$],
+      table.cell(colspan: 2, align: center)[$N = 13$], table.cell(colspan: 2, align: center)[$N = 17$],
+      table.cell(colspan: 2, align: center)[$N = 25$],
+      [$beta h$], [RMS], [centra], [RMS], [centra], [RMS], [centra], [RMS], [centra], [RMS], [centra],
+    ),
+    table.hline(stroke: 0.3pt),
+    ..(
+      ([0.10], [#u[6.33e-01]], [#u[8.45e-01]], [#u[8.99e-01]], [#u[2.80e+00]], [#u[1.05e-02]], [#u[2.62e-02]], [#u[8.31e-04]], [#u[3.26e-03]], [#u[1.96e-06]], [#u[8.86e-06]]),
+      ([0.15], [#u[2.29e-01]], [#u[4.32e-04]], [#u[3.56e-02]], [#u[9.14e-02]], [#u[5.65e-04]], [#u[6.46e-04]], [#u[7.00e-07]], [#u[1.18e-06]], [*8.71e-08*], [*4.64e-07*]),
+      ([0.20], [#u[2.12e-01]], [#u[2.97e-06]], [#u[4.87e-04]], [#u[8.42e-04]], [#u[2.18e-05]], [#u[1.36e-05]], [*5.22e-07*], [*2.68e-07*], [#u[9.02e-07]], [#u[1.21e-06]]),
+      ([0.25], [1.92e-01], [7.97e-08], [#u[2.21e-05]], [#u[1.29e-06]], [*2.16e-05*], [*7.17e-08*], [3.64e-06], [4.61e-08], [1.52e-06], [2.85e-08]),
+      ([0.30], [1.69e-01], [7.34e-09], [4.33e-04], [7.37e-09], [3.75e-05], [3.25e-09], [2.03e-05], [1.08e-08], [2.32e-05], [1.79e-07]),
+      ([0.35], [1.45e-01], [6.44e-10], [6.77e-04], [8.22e-11], [9.81e-05], [2.76e-11], [1.66e-04], [1.66e-08], [1.10e-04], [1.32e-08]),
+      ([0.40], [1.20e-01], [7.20e-11], [*3.10e-04*], [*2.63e-12*], [5.45e-04], [4.23e-11], [5.32e-04], [2.14e-10], [3.00e-04], [3.49e-10]),
+      ([0.50], [7.13e-02], [1.82e-12], [2.86e-03], [1.09e-13], [2.49e-03], [3.64e-13], [1.94e-03], [6.12e-13], [9.68e-04], [5.36e-13]),
+      ([0.70], [*2.59e-02*], [*2.63e-14*], [1.34e-02], [1.77e-15], [7.83e-03], [2.00e-15], [5.55e-03], [8.88e-16], [2.65e-03], [6.66e-16]),
+      ([1.00], [1.00e-01], [1.28e-15], [2.19e-02], [3.33e-16], [1.21e-02], [4.44e-16], [8.28e-03], [4.44e-16], [4.10e-03], [6.66e-16]),
+      ([2.00], [2.45e-01], [4.44e-16], [1.33e-01], [3.33e-16], [1.12e-01], [4.44e-16], [1.06e-01], [4.44e-16], [9.10e-02], [4.44e-16]),
+      ([4.00], [3.85e-01], [1.11e-16], [3.77e-01], [2.22e-16], [3.74e-01], [2.22e-16], [3.75e-01], [3.33e-16], [3.64e-01], [3.33e-16]),
+    ).flatten(),
+    table.hline(stroke: 0.5pt),
+  ))),
+  kind: table,
+  caption: [Tuning RMS i błąd w centrach $max_i |s_beta (bold(x)_i) - F_i|$ dla każdego kandydata. Szare - niewiarygodne (błąd w centrach $>= 10^(-6)$), pogrubione - wybrane. $beta = beta h \/ h$, $h = 3.5 \/ (N-1)$.],
+)
+
+Duże $beta h$ ($1$-$4$) dają wąskie Gaussy: centra są odtwarzane z dokładnością maszynową ($10^(-16)$), ale między węzłami funkcja „opada" i RMS sięga $0.1$-$0.39$ niezależnie od $N$. Zmniejszanie $beta h$ poprawia RMS, aż do momentu, w którym macierz staje się źle uwarunkowana i rośnie błąd w centrach. Granica wiarygodności przesuwa się z $N$ w stronę mniejszych $beta h$: dla $N = 5$ niewiarygodne są $beta h <= 0.2$, dla $N = 9$ $beta h <= 0.25$, dla $N = 13$ $beta h <= 0.2$, dla $N = 17$ $beta h <= 0.15$, a dla $N = 25$ tylko $0.1$ i (nieoczekiwanie) $0.2$ z błędem w centrach $1.21 dot 10^(-6)$, tuż nad progiem. $beta h = 0.1$ było niewiarygodne dla każdego $N$. Solver nie zgłosił żadnego błędu ani NaN - problem widać tylko po błędzie w centrach.
+
+Kilka odrzuconych kandydatów miało mniejszy tuning RMS niż wybrany: dla $N = 9$ $beta h = 0.25$ daje $2.2 dot 10^(-5)$ zamiast $3.1 dot 10^(-4)$ (błąd w centrach $1.3 dot 10^(-6)$), a dla $N = 17$ $beta h = 0.15$ daje $7.0 dot 10^(-7)$ zamiast $5.2 dot 10^(-7)$ - tu akurat gorzej. Pokazuje to, że próg $10^(-6)$ jest dość ostry i optimum leży zwykle tuż przy granicy uwarunkowania. Dla $N = 5$ optimum ($beta h = 0.7$) jest wyraźne i daleko od tej granicy - przy 25 węzłach dokładność ogranicza samo rozdzielenie siatki.
+
+== Wybrane $beta$ i błędy testowe
 
 #figure(
   align(center, tab(
-    ([$beta h$], [$N = 5$], [$N = 9$], [$N = 13$], [$N = 17$], [$N = 25$]),
+    ([$N$], [$K$], [$beta h$], [$beta$], [Tuning RMS], [Test RMS], [Test max]),
     (
-      ([0.10], bad[6.09e-01], bad[1.02e+00], bad[9.70e-03], bad[9.47e-04], bad[2.02e-06]),
-      ([0.15], bad[2.48e-01], bad[3.74e-02], bad[5.20e-04], bad[6.02e-07], sel[9.55e-08]),
-      ([0.20], bad[2.30e-01], bad[5.36e-04], bad[2.20e-05], sel[5.45e-07], bad[7.01e-07]),
-      ([0.25], ok[2.08e-01], bad[2.69e-05], sel[2.47e-05], ok[3.77e-06], ok[1.63e-06]),
-      ([0.30], ok[1.83e-01], ok[5.32e-04], ok[4.30e-05], ok[2.11e-05], ok[2.46e-05]),
-      ([0.35], ok[1.56e-01], ok[8.31e-04], ok[1.16e-04], ok[1.74e-04], ok[1.15e-04]),
-      ([0.40], ok[1.29e-01], sel[3.71e-04], ok[6.43e-04], ok[5.57e-04], ok[3.11e-04]),
-      ([0.50], ok[7.61e-02], ok[3.42e-03], ok[2.96e-03], ok[2.04e-03], ok[1.00e-03]),
-      ([0.70], sel[2.76e-02], ok[1.59e-02], ok[9.29e-03], ok[5.87e-03], ok[2.73e-03]),
-      ([1], ok[1.09e-01], ok[2.62e-02], ok[1.42e-02], ok[8.80e-03], ok[4.10e-03]),
-      ([2], ok[2.61e-01], ok[1.32e-01], ok[1.07e-01], ok[9.89e-02], ok[9.44e-02]),
-      ([4], ok[3.87e-01], ok[3.69e-01], ok[3.71e-01], ok[3.69e-01], ok[3.69e-01]),
+      ([5], [25], [0.70], [0.80], [2.59e-02], [2.54e-02], [7.65e-02]),
+      ([9], [81], [0.40], [0.91], [3.10e-04], [3.57e-04], [1.41e-03]),
+      ([13], [169], [0.25], [0.86], [2.16e-05], [2.75e-05], [1.18e-04]),
+      ([17], [289], [0.20], [0.91], [5.22e-07], [7.23e-07], [3.37e-06]),
+      ([25], [625], [0.15], [1.03], [8.71e-08], [1.35e-07], [9.56e-07]),
     ),
   )),
   kind: table,
-  caption: [Błąd $E_"RMS"$ na zbiorze strojącym dla wszystkich kandydatów $beta h$. Pogrubiono wybrane dopasowania; szare wartości z gwiazdką to dopasowania niewiarygodne (błąd w centrach $>= 10^(-6)$).],
-) <strojenie>
+  caption: [Wybrane $beta$ i błędy na zbiorze strojącym i testowym (seed $656456$).],
+)
 
-Optymalny iloczyn $beta h$ maleje wraz z $N$: $0.7$, $0.4$, $0.25$, $0.2$ i $0.15$ dla kolejnych siatek. Mniejsze $beta h$ oznacza szersze funkcje Gaussa, które lepiej przybliżają gładką funkcję, ale wiersze macierzy $Phi$ stają się do siebie coraz bardziej podobne i macierz jest coraz gorzej uwarunkowana. Dla $beta h = 0.1$ dopasowanie jest niewiarygodne przy każdym $N$, a dla $N = 9$ - nawet do $beta h = 0.25$. W kilku przypadkach odrzucone dopasowanie miało mniejszy błąd strojący niż wybrane (np. $N = 9$, $beta h = 0.25$: $2.69 dot 10^(-5)$ wobec $3.71 dot 10^(-4)$, przy błędzie w centrach $1.29 dot 10^(-6)$). Granica wiarygodności nie jest ostra: dla $N = 25$ dopasowanie z $beta h = 0.15$ spełnia kryterium (błąd w centrach $4.64 dot 10^(-7)$), a z $beta h = 0.2$ już nie ($1.21 dot 10^(-6)$). Solver ani razu nie zgłosił błędu i nie pojawiły się wartości nieskończone ani NaN - złe uwarunkowanie objawiało się wyłącznie utratą dokładności w centrach.
+Błąd testowy maleje z $2.5 dot 10^(-2)$ dla $N = 5$ do $1.4 dot 10^(-7)$ dla $N = 25$, czyli o ponad 5 rzędów wielkości przy 25 razy większej liczbie centrów. Błędy strojące i testowe są zbliżone (testowe są o 0-55% większe, co jest naturalne, bo $beta$ dobieraliśmy na zbiorze strojącym), więc wybór $beta$ nie jest przeuczony. Błąd maksymalny jest ok. 3-7 razy większy od RMS - błędy rozkładają się dość równomiernie, bez pojedynczych dużych odstępstw. Najlepsze $beta h$ maleje z $N$ (od $0.7$ do $0.15$), natomiast samo $beta$ pozostaje prawie stałe ($0.8$-$1.03$): optymalna szerokość Gaussa wynika bardziej z kształtu funkcji niż z gęstości siatki.
 
-Dla dużych $beta h$ ($2$, $4$) macierz jest bliska jednostkowej i dane w centrach są odtwarzane z dokładnością maszynową (błąd rzędu $10^(-16)$), ale wąskie funkcje Gaussa opadają do zera między węzłami i błąd strojący wynosi $0.09$-$0.39$. Na małej siatce ($N = 5$, $beta h = 0.7$) interpolant odtwarza wartości w centrach z błędem $2.6 dot 10^(-14)$, czyli z dokładnością numeryczną.
-
-== Błędy dla wybranych parametrów
-
-#figure(
-  align(center, tab(
-    ([$N$], [$K = N^2$], [$beta h$], [$beta$], [Tuning RMS], [Test RMS], [Test max]),
-    (
-      ([5], [25], [0.70], [0.80], [2.76e-02], [2.82e-02], [7.76e-02]),
-      ([9], [81], [0.40], [0.91], [3.71e-04], [3.26e-04], [1.26e-03]),
-      ([13], [169], [0.25], [0.86], [2.47e-05], [1.96e-05], [1.17e-04]),
-      ([17], [289], [0.20], [0.91], [5.45e-07], [4.11e-07], [2.99e-06]),
-      ([25], [625], [0.15], [1.03], [9.55e-08], [6.91e-08], [6.10e-07]),
-    ),
-  )),
-  kind: table,
-  caption: [Wybrany parametr kształtu oraz błędy na zbiorze strojącym i testowym (seed $= 42$).],
-) <bledy>
-
-Błąd szybko maleje ze wzrostem siatki: test RMS spada z $2.82 dot 10^(-2)$ dla $N = 5$ do $6.91 dot 10^(-8)$ dla $N = 25$, czyli o ponad pięć rzędów wielkości przy 25-krotnym wzroście liczby centrów. Błędy na zbiorze testowym są bardzo bliskie błędom strojącym (stosunek od $0.72$ do $1.02$), więc wybór $beta$ nie jest dopasowany do konkretnych punktów strojących, a błąd strojący nie zawyża dokładności. Błąd maksymalny jest od ok. 3 ($N = 5$) do ok. 9 ($N = 25$) razy większy od RMS - przy gęstszych siatkach największe błędy skupiają się w nielicznych punktach.
-
-== Wykres interpolantu
-
-#figure(image("fig_interpolant.png", width: 70%), kind: image, caption: [Interpolant $s_beta (x, y)$ dla $N = 25$ i $beta = 1.03$ ($beta h = 0.15$), obliczony na siatce $200 times 200$ punktów.])
-
-Interpolant ma sześć ekstremów ułożonych w szachownicę - zera funkcji $sin(5 pi x \/ 6)$ leżą w $x = 0, 1.2, 2.4$, a funkcji $sin(6 pi y \/ 7)$ w $y = 0, 7\/6, 7\/3, 3.5$. Czynnik $exp[-5\/36 (x - 0.72)^2]$ osłabia ekstrema w prawej kolumnie ($x approx 1.8$) do ok. $0.85$ wartości ekstremów lewej kolumny. Przy test RMS rzędu $10^(-7)$ interpolant jest na wykresie nieodróżnialny od funkcji $f$.
+#figure(image("fig_interpolant.png", width: 52%), kind: image, caption: [Interpolant $s_beta (x, y)$ dla $N = 25$, $beta = 1.03$, na siatce $200 times 200$.])
 
 == Czas obliczeń
 
 #figure(
   align(center, tab(
-    ([$N$], [$K = N^2$], [$beta$], [$t_"fit"$ [s]], [$t_"err"$ [s]], [Test RMS], [Status]),
+    ([$N$], [$K$], [$beta$], [$t_"fit"$ [s]], [$t_"err"$ [s]], [Test RMS], [Status]),
     (
-      ([5], [25], [0.80], [0.0001], [0.000169], [2.82e-02], [ok]),
-      ([9], [81], [0.91], [0.0003], [0.000349], [3.26e-04], [ok]),
-      ([13], [169], [0.86], [0.0012], [0.000696], [1.96e-05], [ok]),
-      ([17], [289], [0.91], [0.0018], [0.000574], [4.11e-07], [ok]),
-      ([25], [625], [1.03], [0.0204], [0.002719], [6.91e-08], [ok]),
-      ([35], [1225], [1.46], [0.0786], [0.003082], [4.87e-07], [niewiarygodny ($2.3 dot 10^(-6)$)]),
-      ([50], [2500], [2.10], [0.4642], [0.006473], [4.63e-08], [ok]),
-      ([70], [4900], [2.96], [2.8505], [0.011477], [5.97e-07], [niewiarygodny ($5.3 dot 10^(-6)$)]),
-      ([80], [6400], [3.39], [5.5406], [0.013650], [3.04e-05], [niewiarygodny ($4.3 dot 10^(-4)$)]),
-      ([90], [8100], [3.81], [12.3653], [0.020422], [5.68e-06], [niewiarygodny ($1.1 dot 10^(-4)$)]),
-      ([100], [10000], [4.24], [6.1444], [0.023125], [3.60e-06], [niewiarygodny ($7.0 dot 10^(-5)$)]),
-      ([120], [14400], [5.10], [16.0495], [0.037503], [8.57e-04], [niewiarygodny ($2.2 dot 10^(-2)$)]),
-      ([140], [19600], [5.96], [36.4891], [0.051078], [3.24e-04], [niewiarygodny ($7.6 dot 10^(-3)$)]),
-      ([160], [25600], [6.81], [96.7673], [0.123264], [2.55e-03], [niewiarygodny ($1.5 dot 10^(-1)$)]),
+      ([5], [25], [0.80], [0.0000], [0.000099], [2.54e-02], [ok]),
+      ([9], [81], [0.91], [0.0002], [0.000201], [3.57e-04], [ok]),
+      ([13], [169], [0.86], [0.0006], [0.000365], [2.75e-05], [ok]),
+      ([17], [289], [0.91], [0.0019], [0.000593], [7.23e-07], [ok]),
+      ([25], [625], [1.03], [0.0167], [0.002801], [1.35e-07], [ok]),
+      ([35], [1225], [1.46], [0.0845], [0.003131], [6.67e-07], [niewiar. (2.3e-06)]),
+      ([50], [2500], [2.10], [0.4757], [0.006901], [5.06e-08], [ok]),
+      ([70], [4900], [2.96], [2.9643], [0.016054], [7.35e-07], [niewiar. (5.3e-06)]),
+      ([80], [6400], [3.39], [6.9226], [0.022434], [3.22e-05], [niewiar. (4.3e-04)]),
+      ([90], [8100], [3.81], [13.0793], [0.034768], [7.13e-06], [niewiar. (1.1e-04)]),
+      ([100], [10000], [4.24], [6.0600], [0.028426], [7.21e-06], [niewiar. (7.0e-05)]),
+      ([120], [14400], [5.10], [15.1330], [0.036805], [1.18e-03], [niewiar. (2.2e-02)]),
+      ([140], [19600], [5.96], [37.9263], [0.081776], [6.36e-04], [niewiar. (7.6e-03)]),
+      ([160], [25600], [6.81], [104.8892], [0.096910], [6.52e-03], [niewiar. (1.5e-01)]),
+      ([170], [28900], [7.24], [208.2251], [0.134918], [1.54e-02], [niewiar. (3.0e-01)]),
+      ([180], [32400], [7.67], [-], [-], [-], [przerwane]),
     ),
   )),
   kind: table,
-  caption: [Czasy dopasowania i oceny błędu (mediana z 3 powtórzeń; AMD Ryzen 5 PRO 8540U, 16 GB RAM, Python 3.13.12, NumPy 2.3.4). Dla $N > 25$ użyto $beta h = 0.15$. W kolumnie statusu podano w nawiasie maksymalny błąd w centrach.],
-) <czasy>
-
-Przy $K = N^2$ złożenie gęstej macierzy $Phi$ wymaga $O(K^2) = O(N^4)$ operacji i pamięci, bezpośrednie rozwiązanie układu - $O(K^3) = O(N^6)$ operacji, a obliczenie interpolantu w $Q$ punktach - $O(Q K)$, czyli przy stałym $Q = 200$ tylko $O(N^2)$. Dla dużych $N$ czas $t_"fit"$ powinien więc rosnąć w przybliżeniu jak $N^6$, a $t_"err"$ - jak $N^2$.
-
-Zmierzony czas $t_"fit"$ rośnie od $0.46 "s"$ dla $N = 50$ do $96.8 "s"$ dla $N = 160$ (208 razy przy $3.2$-krotnym wzroście $N$). Lokalny wykładnik wzrostu zwiększa się z $N$: między $N = 50$ a $100$ wynosi ok. $3.7$, między $100$ a $140$ - ok. $5.3$, a między $100$ a $160$ - ok. $5.9$, co zbliża się do przewidywanego $N^6$. Dla małych siatek przeważają stałe narzuty (wywołania funkcji, alokacja), więc czasy rosną wolniej. Odstaje pomiar dla $N = 90$ ($12.4 "s"$, więcej niż $6.1 "s"$ dla $N = 100$) - prawdopodobnie jest to zakłócenie pomiaru, którego mediana z 3 powtórzeń nie usunęła. Wzrost między $N = 140$ a $160$ (wykładnik ok. $7.3$) jest szybszy niż $N^6$; przy $N = 160$ macierz wraz z kopią w solverze zajmuje ok. $10.5 "GB"$ z 16 GB pamięci, więc na wynik prawdopodobnie wpływa obciążenie pamięci.
-
-Czas $t_"err"$ między $N = 25$ a $140$ wzrósł ok. 19 razy przy $5.6$-krotnym wzroście $N$ (wykładnik ok. $1.7$), a między $N = 50$ a $140$ - jak $N^(2.0)$, zgodnie z $O(Q K)$. Ocena błędu jest o 2-3 rzędy wielkości tańsza od dopasowania (dla $N = 140$: $0.05 "s"$ wobec $36.5 "s"$), więc o koszcie obliczeń decyduje rozwiązanie układu.
-
-Przy stałym $beta h = 0.15$ zwiększanie siatki ponad $N = 25$-$50$ nie poprawia dokładności. Najmniejszy test RMS ($4.63 dot 10^(-8)$) uzyskano dla $N = 50$, a dla większych siatek błąd w centrach i test RMS rosną (do $0.15$ i $2.55 dot 10^(-3)$ dla $N = 160$), bo uwarunkowanie macierzy pogarsza się wraz z liczbą centrów.
-
-== Praktyczny limit
-
-Jako budżet czasu dla pojedynczego dopasowania przyjęto $60 "s"$, a dostępną pamięć ogranicza 16 GB RAM. Zapotrzebowanie na pamięć szacujemy przed alokacją: sama macierz $Phi$ zajmuje $8 K^2 = 8 N^4$ bajtów, a w szczycie potrzebne są dwie tablice $K times K$ (przy składaniu macierzy funkcja `basis_matrix` trzyma jednocześnie $r^2$ i składową $Delta y^2$, a `np.linalg.solve` pracuje na kopii macierzy), czyli ok. $16 N^4$ bajtów:
-
-#figure(
-  align(center, tab(
-    ([$N$], [$K$], [Macierz $8 N^4$], [Szczyt $approx 16 N^4$]),
-    (
-      ([140], [19600], [3.1 GB], [6.1 GB]),
-      ([160], [25600], [5.2 GB], [10.5 GB]),
-      ([180], [32400], [8.4 GB], [16.8 GB]),
-    ),
-  )),
-  kind: table,
-  caption: [Szacowane zapotrzebowanie na pamięć (liczby podwójnej precyzji).],
+  caption: [Czasy (mediana z 3 powtórzeń), $beta h = 0.15$ dla $N > 25$. W nawiasie błąd w centrach.],
 )
 
-W budżecie czasu i pamięci mieszczą się wszystkie siatki do $N = 140$ ($t_"fit" = 36.5 "s"$). Dla $N = 160$ macierz mieści się jeszcze w pamięci, ale dopasowanie trwa $96.8 "s"$ i przekracza budżet, a kolejny rozmiar $N = 180$ wymagałby ok. $16.8 "GB"$, czyli więcej niż zainstalowana pamięć. Żadna z tych siatek nie daje jednak rozwiązania numerycznie użytecznego. Największą siatką spełniającą wszystkie warunki jest $N = 50$ ($K = 2500$, $t_"fit" = 0.46 "s"$, test RMS $4.63 dot 10^(-8)$, błąd w centrach $< 10^(-6)$). Kolejną próbę ($N = 70$) zatrzymało złe uwarunkowanie macierzy (błąd w centrach $5.3 dot 10^(-6)$), a nie czas ani pamięć. Od $N = 120$ błąd w centrach przekracza $10^(-2)$, a test RMS jest większy niż dla siatki $9 times 9$.
+Złożenie macierzy kosztuje $O(K^2) = O(N^4)$, rozwiązanie układu $O(K^3) = O(N^6)$, a liczenie błędu $O(Q K) = O(N^2)$ przy stałym $Q$. Dla małych $N$ ($<= 17$) czasy są rzędu milisekund i dominują stałe narzuty. Między $N = 120$ a $140$ $t_"fit"$ rośnie jak ok. $N^(6.0)$, zgodnie z teorią. Dalej wzrost przyspiesza: między $140$ a $160$ ok. $N^(7.6)$, a między $160$ a $170$ ok. $N^(11)$ (czas się podwoił przy wzroście $N$ o 6%). To już nie jest koszt obliczeń, tylko pamięci - system zaczyna przenosić dane do pliku stronicowania (patrz niżej). Pomiar dla $N = 90$ ($13.1 "s"$) odstaje - jest ponad 2 razy dłuższy niż dla $N = 100$ ($6.1 "s"$), co powtórzyło się w dwóch niezależnych uruchomieniach (poprzednio $12.4 "s"$ vs $6.1 "s"$), więc nie jest to przypadkowe zakłócenie. Prawdopodobnie wynika z tego, jak biblioteka LAPACK dzieli macierz na bloki dla konkretnego rozmiaru $K = 8100$.
 
-== Pomysły na przesunięcie limitu
+$t_"err"$ rośnie mniej więcej jak $N^2$ (dla największych $N$ nieco szybciej, prawdopodobnie przez efekty pamięci podręcznej) i dla $N = 170$ wynosi tylko $0.13 "s"$ - ponad 1500 razy mniej niż $t_"fit"$. Przy stałym $beta h = 0.15$ większe siatki nie poprawiają dokładności - najlepszy test RMS ($5.1 dot 10^(-8)$) jest dla $N = 50$, potem błąd rośnie przez złe uwarunkowanie i dla $N = 170$ wynosi już $1.5 dot 10^(-2)$, a błąd w centrach $0.3$.
 
-- *Większe $beta h$ dla dużych siatek* (np. $0.3$-$0.5$) - poprawia uwarunkowanie, które jest obecnie głównym ograniczeniem, kosztem dokładności: dla $N = 25$ błąd strojący przy $beta h = 0.5$ wynosi $10^(-3)$ wobec $9.6 dot 10^(-8)$ przy $beta h = 0.15$.
-- *Rozkład Cholesky'ego zamiast LU* - macierz $Phi$ jest symetryczna i dodatnio określona, więc rozkład Cholesky'ego wymaga ok. połowy operacji ($K^3 \/ 3$ zamiast $2 K^3 \/ 3$) i może nadpisać macierz w miejscu bez kopii (ok. $8 N^4$ zamiast $16 N^4$ bajtów). Dotyczy czasu i pamięci; przy bardzo złym uwarunkowaniu rozkład może się nie powieść, co jednak jest użytecznym sygnałem utraty dokładności.
-- *Składanie macierzy blokami wierszy* - usuwa drugą tablicę $K times K$ przy składaniu i obniża szczytowe zużycie pamięci, bez wpływu na wynik.
-- *Obliczenia w pojedynczej precyzji (`float32`)* - połowa pamięci i szybsze operacje, ale tylko ok. 7 cyfr znaczących, co przy źle uwarunkowanej macierzy jest nie do przyjęcia dla małych $beta h$.
-- *Funkcje o zwartym nośniku (np. Wendlanda) lub obcięte funkcje Gaussa* - macierz staje się rzadka, więc pamięć i czas rosną znacznie wolniej niż $N^4$ i $N^6$; kosztem jest mniejsza dokładność i konieczność doboru promienia nośnika.
-- *Rozkład dziedziny (lokalne interpolanty łączone np. metodą podziału jedności)* - wiele małych układów zamiast jednego dużego zmniejsza czas, pamięć i problemy z uwarunkowaniem, kosztem bardziej złożonej implementacji i dodatkowego błędu na styku poddziedzin.
-- *Metody iteracyjne z prekondycjonowaniem* - nie wymagają rozkładu macierzy, ale przy źle uwarunkowanej macierzy $Phi$ zbiegają wolno.
+== Pamięć i praktyczny limit
+
+Sama macierz $Phi$ zajmuje $8 K^2 = 8 N^4$ B (`float64`). W szczycie w pamięci są dwie takie macierze: przy składaniu $Phi$ (tablica $r^2$ i pomocnicza $Delta y^2$), a przy rozwiązywaniu $Phi$ i jej kopia, którą `np.linalg.solve` przekazuje do LAPACK-a. Daje to ok. $16 N^4$ B: $6.1 "GB"$ dla $N = 140$, $10.5 "GB"$ dla $N = 160$, $13.4 "GB"$ dla $N = 170$ i $16.8 "GB"$ dla $N = 180$. Komputer miał 16 GB RAM, z czego część zajmuje system, więc już od $N = 160$ system zaczął korzystać z pliku stronicowania, co tłumaczy gwałtowny wzrost czasu.
+
+Przy $N = 180$ zużycie pamięci sięgnęło ok. *33 GB* - wyraźnie więcej niż fizyczne 16 GB RAM i więcej niż nasze oszacowanie (prawdopodobnie dochodzą do tego narzuty Pythona/NumPy, bufory LAPACK-a i pamięć reszty systemu). Obliczenia praktycznie stanęły, bo większość czasu zajmowało przenoszenie danych między RAM a dyskiem, więc pomiar przerwaliśmy ręcznie. Teoretyczny limit pamięci tego komputera to ok. *64 GB*: 16 GB RAM plus maksymalny rozmiar pliku stronicowania w Windowsie, który domyślnie może urosnąć do 3-krotności RAM, czyli 48 GB. Skalując obserwowane 33 GB jak $N^4$, pamięć skończyłaby się przy $N approx 180 dot (64 \/ 33)^(1\/4) approx 210$. Takie obliczenie trwałoby jednak bardzo długo: już bez stronicowania, ekstrapolując z $N = 140$ jak $N^6$, wyszłoby ok. $38 dot (210\/140)^6 approx 430 "s"$, a z pamięcią na dysku wielokrotnie dłużej.
+
+Podsumowując, limity są trzy:
+- *numeryczny*: największa siatka spełniająca wszystkie warunki to $N = 50$ ($t_"fit" = 0.48 "s"$, test RMS $5.1 dot 10^(-8)$); od $N = 70$ przy $beta h = 0.15$ macierz jest zbyt źle uwarunkowana,
+- *czasowy/RAM*: $N = 140$ ($38 "s"$, $approx 6 "GB"$) to ostatnia siatka liczona w całości w RAM; $N = 160$-$170$ ($105$-$208 "s"$) już korzysta z pliku stronicowania,
+- *pamięciowy*: $N = 180$ ($approx 33 "GB"$) było praktycznie niewykonalne, a twardą granicą 64 GB byłoby ok. $N = 210$.
+
+Pomysły na przesunięcie limitu:
+- większe $beta h$ dla dużych $N$ - lepsze uwarunkowanie kosztem dokładności,
+- rozkład Cholesky'ego ($Phi$ jest symetryczna, dodatnio określona) z nadpisaniem macierzy w miejscu - ok. 2 razy mniej obliczeń i brak kopii, czyli o połowę mniej pamięci,
+- funkcje o zwartym nośniku - macierz rzadka, dużo mniej pamięci i czasu, ale gorsza dokładność,
+- `float32` - połowa pamięci, ale za mała precyzja przy źle uwarunkowanej macierzy,
+- podział dziedziny na mniejsze fragmenty - kilka małych układów zamiast jednego dużego, ale bardziej złożona implementacja.
 
 = Wnioski
 
-+ Interpolacja RBF z funkcją Gaussa jest bardzo dokładna dla gładkiej funkcji: test RMS maleje z $2.8 dot 10^(-2)$ dla $N = 5$ do $6.9 dot 10^(-8)$ dla $N = 25$, a błędy na zbiorze testowym są bliskie błędom strojącym, więc dobór $beta$ nie jest przeuczony.
-+ Dobór $beta$ to kompromis między dokładnością a uwarunkowaniem: optymalne $beta h$ maleje z $N$ (od $0.7$ do $0.15$) aż do granicy, za którą solver traci dokładność. `np.linalg.solve` tego nie sygnalizuje - utratę dokładności wykrywa dopiero sprawdzenie odtworzenia danych w centrach.
-+ Czas dopasowania rośnie dla dużych $N$ w przybliżeniu jak $N^6$ (lokalny wykładnik $5.3$-$5.9$ dla $N >= 100$), a czas oceny błędu - jak $N^2$, zgodnie z kosztami $O(K^3)$ i $O(Q K)$.
-+ Praktyczny limit to $N = 50$ ($K = 2500$, $t_"fit" = 0.46 "s"$): przy $beta h = 0.15$ większe siatki są źle uwarunkowane. Budżet czasu $60 "s"$ zostałby przekroczony przy $N = 160$ ($96.8 "s"$), a pamięć - przy $N = 180$ (ok. $16.8 "GB"$).
++ Interpolacja RBF jest bardzo dokładna: test RMS spada z $2.5 dot 10^(-2)$ ($N = 5$) do $1.4 dot 10^(-7)$ ($N = 25$), a błędy testowe są zbliżone do strojących.
++ Dobór $beta$ to kompromis między dokładnością a uwarunkowaniem; optimum leży zwykle tuż przy granicy uwarunkowania, a jej przekroczenie widać dopiero po sprawdzeniu błędu w centrach - solver nie zgłasza błędu.
++ $t_"fit"$ rośnie jak $N^6$, dopóki macierz mieści się w RAM; po przekroczeniu RAM (od $N approx 160$) czas rośnie dużo szybciej. $t_"err"$ rośnie ok. jak $N^2$ i jest pomijalny.
++ Praktyczny limit to $N = 50$ (uwarunkowanie). Obliczeniowo udało się dojść do $N = 170$ ($208 "s"$); przy $N = 180$ zużycie pamięci sięgnęło 33 GB z teoretycznych 64 GB (16 GB RAM + 48 GB pliku stronicowania) i obliczenia przerwaliśmy.
