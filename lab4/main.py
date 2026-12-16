@@ -21,7 +21,7 @@ BETA_H = (
     4,
 )  # kandydaci na iloczyn beta*h
 Q = 200  # liczba punktów w zbiorze strojącym i testowym
-SEED = 42
+SEED = 656456
 CENTRE_TOL = 1e-6  # największy dopuszczalny błąd w centrach (wiarygodność numeryczna)
 N_PLOT = 25  # rozmiar siatki pokazany na wykresie
 BENCH_N = (
