@@ -6,21 +6,60 @@ import matplotlib.pyplot as plt
 
 OUT = Path(__file__).parent
 N_LIST = (5, 9, 13, 17, 25)  # rozmiary siatki do strojenia
-BETA_H = (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.7, 1, 2, 4)  # kandydaci na iloczyn beta*h
+BETA_H = (
+    0.1,
+    0.15,
+    0.2,
+    0.25,
+    0.3,
+    0.35,
+    0.4,
+    0.5,
+    0.7,
+    1,
+    2,
+    4,
+)  # kandydaci na iloczyn beta*h
 Q = 200  # liczba punktów w zbiorze strojącym i testowym
 SEED = 42
 CENTRE_TOL = 1e-6  # największy dopuszczalny błąd w centrach (wiarygodność numeryczna)
 N_PLOT = 25  # rozmiar siatki pokazany na wykresie
-BENCH_N = (5, 9, 13, 17, 25, 35, 50, 70, 80, 90, 100, 120, 140, 160)  # rozmiary do pomiaru czasu
+BENCH_N = (
+    5,
+    9,
+    13,
+    17,
+    25,
+    35,
+    50,
+    70,
+    80,
+    90,
+    100,
+    120,
+    140,
+    160,
+)  # rozmiary do pomiaru czasu
 REPEATS = 3  # liczba powtórzeń, raportowana jest mediana
-TIME_BUDGET = 60.0  # budżet czasu na jedno dopasowanie [s]
 RAM_BUDGET = 8.0  # pamięć, którą może zająć dopasowanie [GB]
 X_MAX, Y_MAX = 2.4, 3.5  # dziedzina D = [0, 2.4] x [0, 3.5] (zestaw 4)
 
 
+RESULTS = open(OUT / "wyniki.txt", "w", encoding="utf-8")
+
+
+def log(text):
+    # wypisuje na konsolę i dopisuje do pliku z wynikami
+    print(text)
+    print(text, file=RESULTS, flush=True)
+
+
 def f(x, y):
-    # zestaw 4: sin(5pi/6 x) sin(6pi/7 y) exp(-5/36 (x - 0.72)^2)
-    return np.sin(5 * np.pi / 6 * x) * np.sin(6 * np.pi / 7 * y) * np.exp(-5 / 36 * (x - 0.72) ** 2)
+    return (
+        np.sin(5 * np.pi / 6 * x)
+        * np.sin(6 * np.pi / 7 * y)
+        * np.exp(-5 / 36 * (x - 0.72) ** 2)
+    )
 
 
 def spacing(n):
@@ -41,7 +80,7 @@ def basis_matrix(points, centres, beta):
     dy = np.subtract.outer(points[:, 1], centres[:, 1])
     dy *= dy
     r2 += dy
-    r2 *= -beta**2
+    r2 *= -(beta**2)
     return np.exp(r2, out=r2)
 
 
@@ -70,32 +109,42 @@ best = {}
 for n in N_LIST:
     centres = make_grid(n)
     values = f(centres[:, 0], centres[:, 1])
-    print(f"\nN = {n}\n{'beta*h':>7} {'beta':>7} {'tuning RMS':>11} {'centre err':>11}  status")
+    log(
+        f"\nN = {n}\n{'beta*h':>7} {'beta':>7} {'tuning RMS':>11} {'centre err':>11}  status"
+    )
     for bh in BETA_H:
         beta = bh / spacing(n)
         try:
             model = fit(centres, values, beta)
         except np.linalg.LinAlgError as err:
-            print(f"{bh:7.2f} {beta:7.2f} {'-':>11} {'-':>11}  solver failed: {err}")
+            log(f"{bh:7.2f} {beta:7.2f} {'-':>11} {'-':>11}  solver failed: {err}")
             continue
         rms = errors(model, f, tuning_points)[0]
         # solve nie ostrzega o złym uwarunkowaniu, dlatego sprawdzamy odtworzenie danych w centrach
         centre_err = errors(model, f, centres)[1]
         ok = np.isfinite(rms) and centre_err < CENTRE_TOL
-        print(f"{bh:7.2f} {beta:7.2f} {rms:11.2e} {centre_err:11.2e}  {'ok' if ok else 'unreliable'}")
+        log(
+            f"{bh:7.2f} {beta:7.2f} {rms:11.2e} {centre_err:11.2e}  {'ok' if ok else 'unreliable'}"
+        )
         if ok and (n not in best or rms < best[n][0]):
             best[n] = (rms, bh, model)
 
-print(f"\nseed = {SEED}\n{'N':>4} {'K':>6} {'beta':>7} {'tuning RMS':>11} {'test RMS':>11} {'test max':>11}")
+log(
+    f"\nseed = {SEED}\n{'N':>4} {'K':>6} {'beta':>7} {'tuning RMS':>11} {'test RMS':>11} {'test max':>11}"
+)
 for n, (rms, bh, model) in best.items():
     test_rms, test_max = errors(model, f, test_points)
-    print(f"{n:4d} {n**2:6d} {model[2]:7.2f} {rms:11.2e} {test_rms:11.2e} {test_max:11.2e}")
+    log(
+        f"{n:4d} {n**2:6d} {model[2]:7.2f} {rms:11.2e} {test_rms:11.2e} {test_max:11.2e}"
+    )
 
 # wykres interpolantu na gęstszej siatce
 model = best[N_PLOT][2]
 gx, gy = np.linspace(0, X_MAX, 200), np.linspace(0, Y_MAX, 200)
 plt.figure()
-plt.contourf(gx, gy, evaluate(model, make_grid(200)).reshape(200, 200), levels=30, cmap="viridis")
+plt.contourf(
+    gx, gy, evaluate(model, make_grid(200)).reshape(200, 200), levels=30, cmap="viridis"
+)
 plt.colorbar(label="s(x, y)")
 plt.xlabel("x")
 plt.ylabel("y")
@@ -104,8 +153,12 @@ plt.title(f"RBF interpolant, N = {N_PLOT}, beta = {model[2]:.3g}")
 plt.savefig(OUT / "fig_interpolant.png", dpi=200)
 
 # 3. pomiar czasu
-print(f"\nPython {sys.version.split()[0]}, numpy {np.__version__}, median of {REPEATS} runs")
-print(f"{'N':>4} {'K':>6} {'beta':>7} {'t_fit [s]':>10} {'t_err [s]':>10} {'test RMS':>10}  status")
+log(
+    f"\nPython {sys.version.split()[0]}, numpy {np.__version__}, median of {REPEATS} runs"
+)
+log(
+    f"{'N':>4} {'K':>6} {'beta':>7} {'t_fit [s]':>10} {'t_err [s]':>10} {'test RMS':>10}  status"
+)
 
 centres = make_grid(10)  # rozgrzewka
 errors(fit(centres, f(centres[:, 0], centres[:, 1]), 0.5 / spacing(10)), f, test_points)
@@ -116,7 +169,9 @@ for n in BENCH_N:
     beta = bh / spacing(n)
     ram = 2 * 8 * n**4 / 1e9  # macierz K x K i jej kopia w solverze
     if ram > RAM_BUDGET:
-        print(f"{n:4d} {n**2:6d} {beta:7.2f} {'-':>10} {'-':>10} {'-':>10}  skipped, needs about {ram:.1f} GB")
+        log(
+            f"{n:4d} {n**2:6d} {beta:7.2f} {'-':>10} {'-':>10} {'-':>10}  skipped, needs about {ram:.1f} GB"
+        )
         break
 
     centres = make_grid(n)
@@ -131,12 +186,16 @@ for n in BENCH_N:
         t_err.append(time.perf_counter() - start)
 
     centre_err = errors(model, f, centres)[1]
-    test_rms = errors(model, f, test_points)[0]  # poza stoperem, tylko do oceny przydatności
-    status = "ok" if centre_err < CENTRE_TOL else f"unreliable, centre err {centre_err:.1e}"
-    if np.median(t_fit) > TIME_BUDGET:
-        status += ", over time budget"
-    print(f"{n:4d} {n**2:6d} {beta:7.2f} {np.median(t_fit):10.4f} {np.median(t_err):10.6f} {test_rms:10.2e}  {status}")
-    if np.median(t_fit) > TIME_BUDGET:
-        break
+    test_rms = errors(model, f, test_points)[
+        0
+    ]  # poza stoperem, tylko do oceny przydatności
+    status = (
+        "ok" if centre_err < CENTRE_TOL else f"unreliable, centre err {centre_err:.1e}"
+    )
+    log(
+        f"{n:4d} {n**2:6d} {beta:7.2f} {np.median(t_fit):10.4f} {np.median(t_err):10.6f} {test_rms:10.2e}  {status}"
+    )
 
+RESULTS.close()
+print(f"\nwyniki zapisane w {OUT / 'wyniki.txt'}")
 plt.show()
