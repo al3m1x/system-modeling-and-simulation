@@ -1,85 +1,26 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Modelowanie i symulacja systemów – Laboratorium 4
-Interpolacja radialnymi funkcjami bazowymi (RBF, baza Gaussa) w 2D.
+"""MiSS Lab 4 – interpolacja RBF (baza Gaussa) w 2D.
+Uruchomienie: python main.py > results.md   (wykres: rbf_surface.png)"""
 
-Uruchomienie:  python rbf_lab4.py
-Wymagane:      numpy, scipy, matplotlib   (zalecane: psutil – odczyt RAM)
-Wyniki:        results.md, rbf_surface.png, rbf_timing.png
-"""
-
-import gc
-import os
-import platform
-import re
-import subprocess
-import sys
-import time
-import warnings
+import os, platform, time, warnings
 from statistics import median
-
 import numpy as np
-import scipy
-import scipy.linalg
-from scipy.linalg import LinAlgError
+import scipy, scipy.linalg
+from scipy.spatial.distance import cdist
 import matplotlib
 
-matplotlib.use("Agg")  # tylko zapis do plików
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# =====================================================================
-# KONFIGURACJA
-# =====================================================================
-SEED = 20261216  # ziarno generatora – podaj w sprawozdaniu
-Q = 200  # liczba punktów w zbiorze strojącym i testowym
-
-N_TUNE = [5, 9, 13, 17, 25]  # siatki, dla których dobieramy beta
-BETA_H_START = [0.25, 0.5, 1.0, 2.0, 4.0]  # startowy przegląd beta*h
-REFINE = True  # zagęszczenie wokół najlepszego beta*h
-MAX_EXTEND = 3  # rozszerzenia zakresu, gdy optimum na brzegu
-CENTRE_TOL = 1e-6  # próg: max|s(x_i)-F_i| / max|F| (utrata dokładności w centrach)
-REJECT_ON_WARNING = (
-    False  # True -> każde ostrzeżenie solvera dyskwalifikuje dopasowanie
-)
-
-N_PLOT = 13  # N dla wykresu 2D (musi być w N_TUNE)
-
-TIME_BUDGET = 60.0  # praktyczny budżet czasu jednego dopasowania [s]
-N_BENCH = [
-    5,
-    9,
-    13,
-    17,
-    25,
-    33,
-    41,
-    49,
-    65,
-    81,
-    97,
-    113,
-    129,
-    145,
-    161,
-    177,
-    193,
-    209,
-    225,
-]
-MEM_FACTOR = 3.0  # szacunek: macierz K x K + bufory/kopie robocze
-MEM_FRACTION = 0.8  # użyj co najwyżej 80% dostępnej pamięci
-SKIP_FACTOR = 3.0  # pomiń N, jeśli prognoza t_fit > SKIP_FACTOR * budżet
-ASSUMED_RAM_GB = 8.0  # tylko gdy nie da się odczytać RAM (zainstaluj psutil)
+SEED = 20261216
+N_TUNE = [5, 9, 13, 17, 25]
+BH_START = [0.25, 0.5, 1, 2, 4]  # startowi kandydaci beta*h
+N_PLOT = 13
+BUDGET = 60.0  # budżet czasu jednego dopasowania [s]
+N_BENCH = [5, 9, 13, 17, 25, *range(33, 1000, 16)]
 
 
-# =====================================================================
-# FUNKCJA ANALITYCZNA  (ZASTĄP funkcją przydzieloną przez prowadzącego)
-# =====================================================================
-F_DESCRIPTION = "funkcja Franke'a (tymczasowo – zastąp funkcją przydzieloną)"
-
-
-def f(x, y):
+def f(x, y):  # funkcja Franke'a – ZASTĄP funkcją od prowadzącego
     return (
         0.75 * np.exp(-((9 * x - 2) ** 2 + (9 * y - 2) ** 2) / 4)
         + 0.75 * np.exp(-((9 * x + 1) ** 2) / 49 - (9 * y + 1) / 10)
@@ -88,146 +29,145 @@ def f(x, y):
     )
 
 
-def f_pts(P):
-    return f(P[:, 0], P[:, 1])
-
-
-# =====================================================================
-# 1. INTERPOLANT RBF
-# =====================================================================
-def make_grid(N):
-    """Siatka N x N, współrzędne i/(N-1), j/(N-1); zwraca tablicę K x 2 (K = N^2)."""
-    if N < 2:
-        raise ValueError("N musi być >= 2")
-    t = np.arange(N) / (N - 1)
-    X, Y = np.meshgrid(t, t, indexing="ij")
+# ---------- 1. Interpolant ----------
+def grid(N):
+    t = np.linspace(0, 1, N)  # i/(N-1)
+    X, Y = np.meshgrid(t, t)
     return np.column_stack([X.ravel(), Y.ravel()])
 
 
-def gaussian(r, beta):
-    """phi_beta(r) = exp(-(beta*r)^2)."""
-    return np.exp(-((beta * r) ** 2))
+def kernel(A, B, beta):  # M_ij = exp(-(beta*||A_i - B_j||)^2)
+    M = cdist(A, B, "sqeuclidean")
+    M *= -(beta**2)
+    return np.exp(M, out=M)
 
 
-def kernel_matrix(A, B, beta):
-    """M[i, j] = phi_beta(||A_i - B_j||_2).
-
-    Liczone w miejscu na r^2 (phi zależy tylko od r^2, więc sqrt jest zbędny),
-    dzięki czemu szczytowe zużycie pamięci to ok. 2 macierze len(A) x len(B).
-    Wynik jest identyczny z gaussian(||A_i - B_j||, beta)."""
-    M = np.subtract.outer(A[:, 0], B[:, 0])
-    np.square(M, out=M)
-    T = np.subtract.outer(A[:, 1], B[:, 1])
-    np.square(T, out=T)
-    M += T
-    del T
-    M *= -beta * beta
-    np.exp(M, out=M)
-    return M
-
-
-class RBFModel:
-    """Dopasowany interpolant s_beta(x) = sum_i a_i phi_beta(||x - x_i||)."""
-
-    def __init__(self, centres, weights, beta, solver_warnings):
-        self.centres = centres
-        self.weights = weights
-        self.beta = beta
-        self.solver_warnings = solver_warnings
-
-
-def fit_rbf(centres, F, beta):
-    """Składa gęstą macierz Phi i rozwiązuje Phi a = F solverem bezpośrednim (LU, LAPACK).
-
-    scipy.linalg.solve (w odróżnieniu od numpy.linalg.solve) zgłasza LinAlgWarning
-    ze wskaźnikiem rcond, gdy macierz jest źle uwarunkowana – to rejestrujemy.
-    Phi jest dokładnie symetryczna, więc Phi.T (układ Fortran) to ta sama macierz;
-    z overwrite_a=True LAPACK może rozkładać ją w miejscu, bez kopii K x K."""
-    Phi = kernel_matrix(centres, centres, beta)
-    with warnings.catch_warnings(record=True) as caught:
+def fit(C, F, beta):
+    """Zwraca (model, czy solver zgłosił ostrzeżenie)."""
+    with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        a = scipy.linalg.solve(
-            Phi.T, F, assume_a="gen", overwrite_a=True, check_finite=False
+        a = scipy.linalg.solve(kernel(C, C, beta), F)
+    return (C, a, beta), len(w) > 0
+
+
+def evaluate(model, X):
+    C, a, beta = model
+    return kernel(X, C, beta) @ a
+
+
+# ---------- 2. Błędy, strojenie, test, wykres ----------
+def errors(model, func, Q):
+    e = evaluate(model, Q) - func(Q[:, 0], Q[:, 1])
+    return np.abs(e).max(), np.sqrt(np.mean(e**2))
+
+
+rng = np.random.default_rng(SEED)
+Q_tune, Q_test = rng.random((200, 2)), rng.random((200, 2))
+
+
+def try_fit(C, F, beta):
+    """(model, tuning RMS, czy wiarygodne)."""
+    model, warned = fit(C, F, beta)
+    rms = errors(model, f, Q_tune)[1]
+    centre_err = np.abs(evaluate(model, C) - F).max() / np.abs(F).max()
+    return model, rms, (not warned and np.isfinite(rms) and centre_err < 1e-6)
+
+
+print(
+    f"# Lab 4 – RBF\n\nFunkcja: Franke, seed = {SEED}\n\n## Strojenie (βh: tuning RMS)\n"
+)
+chosen = {}
+for N in N_TUNE:
+    C, h = grid(N), 1 / (N - 1)
+    F = f(C[:, 0], C[:, 1])
+    res = {bh: try_fit(C, F, bh / h) for bh in BH_START}
+    best = min((bh for bh in res if res[bh][2]), key=lambda bh: res[bh][1])
+    for bh in best * 2.0 ** np.array([-0.5, -0.25, 0.25, 0.5]):  # zagęszczenie
+        res[bh] = try_fit(C, F, bh / h)
+    best = min((bh for bh in res if res[bh][2]), key=lambda bh: res[bh][1])
+    chosen[N] = (best / h, res[best][0], res[best][1])
+    print(
+        f"- N={N}: "
+        + ", ".join(
+            f"{bh:.3g}: {r[1]:.2e}{'' if r[2] else ' (odrzucone)'}"
+            for bh, r in sorted(res.items())
         )
-    del Phi
-    return RBFModel(centres, a, beta, [str(w.message) for w in caught])
-
-
-def evaluate(model, X, max_elems=4_000_000):
-    """s_beta w punktach X (M x 2); liczone blokami, by ograniczyć pamięć."""
-    X = np.atleast_2d(X)
-    K = model.centres.shape[0]
-    step = max(1, max_elems // K)
-    out = np.empty(X.shape[0])
-    for s in range(0, X.shape[0], step):
-        out[s : s + step] = (
-            kernel_matrix(X[s : s + step], model.centres, model.beta) @ model.weights
-        )
-    return out
-
-
-# =====================================================================
-# 2. BŁĘDY, DIAGNOSTYKA, STROJENIE
-# =====================================================================
-def error_measures(model, func, Xq):
-    """Procedura błędu: (E_max, E_RMS) na punktach Xq."""
-    e = evaluate(model, Xq) - func(Xq[:, 0], Xq[:, 1])
-    return float(np.max(np.abs(e))), float(np.sqrt(np.mean(e**2)))
-
-
-def centre_error(model, F, idx=None):
-    """Względny błąd odtworzenia danych w centrach: max|s(x_i) - F_i| / max|F|."""
-    if idx is None:
-        idx = np.arange(len(F))
-    s = evaluate(model, model.centres[idx])
-    return float(np.max(np.abs(s - F[idx])) / np.max(np.abs(F)))
-
-
-def rcond_from(msgs):
-    for m in msgs:
-        r = re.search(r"rcond\s*=\s*([0-9.]+(?:[eE][+-]?\d+)?)", m)
-        if r:
-            return float(r.group(1))
-    return None
-
-
-def assess(model, emax, erms, cerr):
-    """Zwraca (czy wiarygodne, status, opis ostrzeżeń)."""
-    warn = ""
-    if model.solver_warnings:
-        rc = rcond_from(model.solver_warnings)
-        warn = (
-            f"LinAlgWarning, rcond≈{rc:.1e}"
-            if rc is not None
-            else model.solver_warnings[0][:60]
-        )
-    if not np.all(np.isfinite(model.weights)):
-        return False, "wagi NaN/Inf", warn
-    if not (np.isfinite(emax) and np.isfinite(erms)):
-        return False, "błędy NaN/Inf", warn
-    if not cerr <= CENTRE_TOL:
-        return False, f"utrata dokładności w centrach ({cerr:.1e})", warn
-    if warn and REJECT_ON_WARNING:
-        return False, "odrzucone (ostrzeżenie solvera)", warn
-    return True, "OK", warn
-
-
-def fit_and_check(centres, F, beta, Xq, centre_idx=None):
-    """Dopasowanie + błędy na Xq + diagnostyka numeryczna."""
-    rec = dict(
-        beta=beta,
-        rms=np.nan,
-        max=np.nan,
-        centre_err=np.nan,
-        warn="",
-        reliable=False,
-        status="",
     )
-    try:
-        model = fit_rbf(centres, F, beta)
-    except (LinAlgError, ValueError) as exc:
-        rec["status"] = f"błąd solvera ({type(exc).__name__})"
-        return None, rec
-    with np.errstate(all="ignore"):
-        rec["max"], rec["rms"] = error_measures(model, f, Xq)
-        rec["centre_err"] = centre_error(model, F, centre_idx)
+
+C = grid(5)
+F = f(C[:, 0], C[:, 1])
+print(
+    f"\nSprawdzenie (N=5): max|s(x_i) - F_i| = {np.abs(evaluate(chosen[5][1], C) - F).max():.1e}\n"
+)
+
+print(
+    "## Błędy\n\n| N | K | β | tuning RMS | test RMS | test max |\n|---|---|---|---|---|---|"
+)
+for N, (beta, model, tune_rms) in chosen.items():
+    emax, rms = errors(model, f, Q_test)
+    print(f"| {N} | {N * N} | {beta:.4g} | {tune_rms:.2e} | {rms:.2e} | {emax:.2e} |")
+
+beta, model, _ = chosen[N_PLOT]
+S = evaluate(model, grid(201)).reshape(201, 201)
+plt.imshow(S, origin="lower", extent=[0, 1, 0, 1], cmap="viridis")
+plt.colorbar(label="$s_\\beta(x, y)$")
+plt.xlabel("x")
+plt.ylabel("y")
+plt.title(f"Interpolant RBF: N = {N_PLOT}, β = {beta:.4g}")
+plt.savefig("rbf_surface.png", dpi=150)
+
+# ---------- 3. Czas i praktyczny limit ----------
+ram_total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+ram_free = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES")
+cpu = next(
+    (
+        l.split(":")[1].strip()
+        for l in open("/proc/cpuinfo")
+        if l.startswith("model name")
+    ),
+    platform.processor(),
+)
+print(
+    f"\n## Czasy\n\nPython {platform.python_version()}, NumPy {np.__version__}, "
+    f"SciPy {scipy.__version__}; CPU: {cpu}; RAM: {ram_total / 2**30:.1f} GiB; budżet: {BUDGET:.0f} s\n"
+)
+print(
+    "| N | K | β | t_fit [s] | t_err [s] | powtórzenia | test RMS | Status |\n|---|---|---|---|---|---|---|---|"
+)
+
+bh_last = chosen[N_TUNE[-1]][0] / (N_TUNE[-1] - 1)  # beta*h dla N spoza strojenia
+fit(grid(5), f(*grid(5).T), 1.0)  # rozgrzewka
+errors(fit(grid(5), f(*grid(5).T), 1.0)[0], f, Q_test)
+prev, stop = None, "koniec listy N"
+for N in N_BENCH:
+    K = N * N
+    need = 2 * 8 * K**2  # Φ + kopia robocza w solverze
+    if need > 0.8 * ram_free:
+        stop = f"N={N}: potrzeba ~{need / 2**30:.1f} GiB, dostępne {ram_free / 2**30:.1f} GiB"
+        break
+    if prev and prev[1] * (K / prev[0]) ** 3 > BUDGET:
+        stop = f"N={N}: prognoza t_fit ≈ {prev[1] * (K / prev[0]) ** 3:.0f} s > budżet {BUDGET:.0f} s"
+        break
+    C = grid(N)
+    F = f(C[:, 0], C[:, 1])
+    beta = chosen[N][0] if N in chosen else bh_last * (N - 1)
+    reps = 5 if K < 5000 else 1
+    t_fit, t_err = [], []
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        model, warned = fit(C, F, beta)
+        t_fit.append(time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        emax, rms = errors(model, f, Q_test)
+        t_err.append(time.perf_counter() - t0)
+    status = "ostrzeżenie solvera" if warned else "OK"
+    print(
+        f"| {N} | {K} | {beta:.4g} | {median(t_fit):.3g} | {median(t_err):.3g} | {reps} | {rms:.2e} | {status} |"
+    )
+    prev = (K, median(t_fit))
+    if prev[1] > BUDGET:
+        stop = f"N={N}: t_fit przekroczył budżet"
+        break
+    del model, C, F
+
+print(f"\nPowód zatrzymania: {stop}")
