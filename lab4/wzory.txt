@@ -3,77 +3,82 @@ Lab 4 – RBF: co z instrukcji (Lab4-RBF.pdf) jest w której linii main.py
 
 1. INTERPOLANT NA REGULARNEJ SIATCE
 -----------------------------------
-Przydzielona funkcja (zestaw 4, data.jpeg) .... 21-23
+Przydzielona funkcja (zestaw 4, data.jpeg) .... 56-61
   f(x, y) = sin(5pi/6 x) sin(6pi/7 y) exp[-5/36 (x - 0.72)^2]
-Dziedzina D = [0, 2.4] x [0, 3.5] ............. 18      (zestaw podaje własną dziedzinę zamiast
+Dziedzina D = [0, 2.4] x [0, 3.5] ............. 44      (zestaw podaje własną dziedzinę zamiast
                                                          [0,1]^2 z instrukcji)
-Siatka N x N, wsp. i*2.4/(N-1), j*3.5/(N-1) ... 31-34   (linspace(0, X_MAX, N), linspace(0, Y_MAX, N))
-K = N^2 centrów x_i ........................... 34      (tablica K x 2, wiersz = centrum)
-F_i = f(x_i) .................................. 72      (oraz 123)
-phi_beta(r) = exp[-(beta*r)^2] ................ 37-45   (r^2 = dx^2 + dy^2 liczone w miejscu,
+Siatka N x N, wsp. i*2.4/(N-1), j*3.5/(N-1) ... 69-72   (linspace(0, X_MAX, N), linspace(0, Y_MAX, N))
+K = N^2 centrów x_i ........................... 72      (tablica K x 2, wiersz = centrum)
+F_i = f(x_i) .................................. 110     (oraz 171)
+phi_beta(r) = exp[-(beta*r)^2] ................ 75-83   (r^2 = dx^2 + dy^2 liczone w miejscu,
                                                          potem exp(-beta^2 * r^2) – to samo)
-Phi_ij = phi_beta(||x_i - x_j||_2) ............ 49      (basis_matrix(centres, centres, beta))
-Solver bezpośredni Phi a = F .................. 49      (numpy.linalg.solve – LU)
-Osobna procedura "fit" ........................ 48-50   (zwraca model (centra, wagi, beta))
-s_beta(x) = sum_i a_i phi_beta(||x - x_i||_2) . 53-55   (basis_matrix(points, centres) @ weights
+Phi_ij = phi_beta(||x_i - x_j||_2) ............ 87      (basis_matrix(centres, centres, beta))
+Solver bezpośredni Phi a = F .................. 87      (numpy.linalg.solve – LU)
+Osobna procedura "fit" ........................ 86-88   (zwraca model (centra, wagi, beta))
+s_beta(x) = sum_i a_i phi_beta(||x - x_i||_2) . 91-93   (basis_matrix(points, centres) @ weights
                                                          – iloczyn macierz-wektor to suma po i)
-Sprawdzenie odtworzenia wartości w centrach ... 83      (max|s(x_i) - F_i| dla każdego
+Sprawdzenie odtworzenia wartości w centrach ... 123     (max|s(x_i) - F_i| dla każdego
                                                          kandydata, kolumna "centre err")
 
 
 2. STROJENIE, TEST, WYKRES
 --------------------------
-e_j = s_beta(q_j) - f(q_j) .................... 59
-E_RMS = sqrt( (1/Q) * sum_j e_j^2 ) ........... 60      (np.sqrt(np.mean(e**2)))
-E_max = max_j |e_j| ........................... 60      (np.abs(e).max())
-Procedura błędu (model, f, punkty) ............ 58-60   (zwraca (RMS, max))
-Seed raz + dwa kolejne losowania 200 pkt ...... 64-66   (najpierw tuning, potem test;
+e_j = s_beta(q_j) - f(q_j) .................... 97
+E_RMS = sqrt( (1/Q) * sum_j e_j^2 ) ........... 98      (np.sqrt(np.mean(e**2)))
+E_max = max_j |e_j| ........................... 98      (np.abs(e).max())
+Procedura błędu (model, f, punkty) ............ 96-98   (zwraca (RMS, max))
+Seed raz + dwa kolejne losowania 200 pkt ...... 23-24, 101-104 (najpierw tuning, potem test;
                                                          rng.random * [2.4, 3.5] = równomiernie na D)
 N = 5, 9, 13, 17, 25 .......................... 8
-h ............................................. 26-28   (h = max(h_x, h_y) = 3.5/(N-1), bo kroki
-                                                         w x i y są różne; beta = beta*h / h, l. 75)
-Kandydaci beta*h .............................. 9       (0.1 ... 4, zagęszczone w 0.1-0.5;
+h ............................................. 64-66   (h = max(h_x, h_y) = 3.5/(N-1), bo kroki
+                                                         w x i y są różne; beta = beta*h / h, l. 115)
+Kandydaci beta*h .............................. 9-22    (0.1 ... 4, zagęszczone w 0.1-0.5;
                                                          0.1 i 0.15 dodane, bo dla N = 17, 25
                                                          najlepsze było brzegowe 0.2)
-Rejestracja porażek solvera ................... 76-80   (LinAlgError -> "solver failed")
+Rejestracja porażek solvera ................... 116-120 (LinAlgError -> "solver failed")
 Rejestracja NaN / utraty dokładności
-  w centrach .................................. 82-85   (np.linalg.solve nie ostrzega,
+  w centrach .................................. 121-127 (np.linalg.solve nie ostrzega,
                                                          więc kryterium: RMS skończony
-                                                         i błąd w centrach < CENTRE_TOL = 1e-6)
+                                                         i błąd w centrach < CENTRE_TOL = 1e-6,
+                                                         l. 25)
 Wybór wiarygodnego dopasowania
-  z najmniejszym tuning RMS ................... 86-87
-Zbiór testowy nie wpływa na wybór beta ........ 81      (strojenie używa tylko tuning_points)
+  z najmniejszym tuning RMS ................... 128-129
+Zbiór testowy nie wpływa na wybór beta ........ 121     (strojenie używa tylko tuning_points)
 Tabela: N, K, beta, Tuning RMS, Test RMS,
-  Test max .................................... 89-92
+  Test max .................................... 131-138
 Wykres 2D na gęstszej siatce, osie,
-  colorbar, N i beta w tytule ................. 94-104  (siatka 200 x 200, N = 25,
+  colorbar, N i beta w tytule ................. 140-152 (siatka 200 x 200, N = N_PLOT = 25 (l. 26),
                                                          zapis fig_interpolant.png obok skryptu)
+Zapis wszystkich tabel do pliku ............... 47-53, 192 (funkcja log -> konsola + wyniki.txt)
 
 
 3. CZAS I PRAKTYCZNY LIMIT
 --------------------------
-Zwiększanie N w stronę limitu ................. 14, 113
+Zwiększanie N w stronę limitu ................. 27-42, 165 (BENCH_N: 5 ... 160)
 beta z doboru, dla większych N ostatnie
-  beta*h ...................................... 114-116
-Siatka i F przygotowane przed stoperem ........ 122-123
-Rozgrzewka na małej siatce .................... 110-111
-t_fit (złożenie Phi + rozwiązanie) ............ 126-128
-t_err (procedura błędu na 200 pkt testowych) .. 129-131
-perf_counter + mediana powtórzeń .............. 15, 125-138 (REPEATS = 3)
-Wersje ........................................ 107     (tylko Python i numpy –
+  beta*h ...................................... 166-168
+Siatka i F przygotowane przed stoperem ........ 170-171
+Rozgrzewka na małej siatce .................... 162-163
+t_fit (złożenie Phi + rozwiązanie) ............ 174-176
+t_err (procedura błędu na 200 pkt testowych) .. 177-179
+perf_counter + mediana powtórzeń .............. 43, 173-179, 189 (REPEATS = 3)
+Wersje ........................................ 155-157 (tylko Python i numpy –
                                                          CPU i RAM dopisać ręcznie do raportu)
 Tabela: N, K, beta, t_fit, t_err, test RMS,
-  Status ...................................... 108, 138 (test RMS liczony poza stoperem,
+  Status ...................................... 158-160, 181-190 (test RMS liczony poza stoperem,
                                                           żeby ocenić, czy wynik "unreliable"
                                                           jest jeszcze użyteczny)
-Pamięć przed alokacją: 8K^2 = 8N^4 B .......... 17, 117-120 (liczone 2*8K^2: Phi + kopia
-                                                          w solverze; limit RAM_BUDGET = 8 GB)
-Budżet czasu jednego dopasowania .............. 16, 136-140 (przerwanie po przekroczeniu)
-Co zatrzymało kolejną próbę ................... 119, 137 (status "skipped" / "over time budget")
+Co zatrzymało kolejną próbę ................... -       (w kodzie nie ma już budżetu RAM ani
+                                                         czasu – limit ustala się ręcznie z tabeli:
+                                                         status "unreliable", czas lub brak pamięci
+                                                         / MemoryError przy dużym N)
 
 
 DO RAPORTU (nie ma tego w kodzie)
 ---------------------------------
+Pamięć przed alokacją (szacunek): Phi to K^2 liczb float64 = 8K^2 = 8N^4 B,
+  solver robi kopię, więc w praktyce ~ 2 * 8N^4 B (N = 160: ~5.2 GB / ~10.5 GB).
+
 Złożoności w zależności od N (K = N^2, Q = 200 stałe):
   - złożenie macierzy Phi:  O(K^2) = O(N^4) pracy i pamięci
   - rozwiązanie układu:     O(K^3) = O(N^6)
@@ -93,6 +98,8 @@ Pomysły na przesunięcie limitu:
 
 WYNIKI (przebieg 2026-12-16, seed = 42)
 ---------------------------------------
+(Uwaga: przebieg sprzed usunięcia budżetu RAM/czasu – wiersz N = 160 "skipped"
+ pochodzi ze starej wersji; obecny kod próbuje policzyć także N = 160.)
 Sprzęt: AMD Ryzen AI 7 350 (8 rdzeni / 16 wątków), 14 GB RAM
 Oprogramowanie: Python 3.14.10, numpy 2.5.5, mediana z 3 powtórzeń
 Kandydaci beta*h (te same dla każdego N): 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.7, 1, 2, 4
