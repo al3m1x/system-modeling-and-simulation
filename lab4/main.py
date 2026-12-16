@@ -39,6 +39,10 @@ BENCH_N = (
     120,
     140,
     160,
+    170,
+    180,
+    190,
+    200
 )  # rozmiary do pomiaru czasu
 REPEATS = 3  # liczba powtórzeń, raportowana jest mediana
 X_MAX, Y_MAX = 2.4, 3.5  # dziedzina D = [0, 2.4] x [0, 3.5] (zestaw 4)
