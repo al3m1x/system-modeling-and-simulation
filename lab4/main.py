@@ -41,7 +41,6 @@ BENCH_N = (
     160,
 )  # rozmiary do pomiaru czasu
 REPEATS = 3  # liczba powtórzeń, raportowana jest mediana
-RAM_BUDGET = 8.0  # pamięć, którą może zająć dopasowanie [GB]
 X_MAX, Y_MAX = 2.4, 3.5  # dziedzina D = [0, 2.4] x [0, 3.5] (zestaw 4)
 
 
@@ -167,12 +166,6 @@ for n in BENCH_N:
     if n in best:
         bh = best[n][1]  # dla większych siatek zostaje ostatnie wybrane beta*h
     beta = bh / spacing(n)
-    ram = 2 * 8 * n**4 / 1e9  # macierz K x K i jej kopia w solverze
-    if ram > RAM_BUDGET:
-        log(
-            f"{n:4d} {n**2:6d} {beta:7.2f} {'-':>10} {'-':>10} {'-':>10}  skipped, needs about {ram:.1f} GB"
-        )
-        break
 
     centres = make_grid(n)
     values = f(centres[:, 0], centres[:, 1])
